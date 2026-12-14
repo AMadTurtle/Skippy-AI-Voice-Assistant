@@ -5,3 +5,4 @@ __pycache__/
 *.onnx.json
 *.wav
 .env
+training/recordings/

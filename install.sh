@@ -71,12 +71,13 @@ for ext in onnx onnx.json; do
 done
 
 # 6. Wake word models
-say "Downloading wake word models"
+say "Downloading openWakeWord feature models (used once you add trained wake words)"
 python -c "import openwakeword; openwakeword.utils.download_models()"
 
 # 7. Install the assistant and point it at the voice file
 say "Installing assistant script"
 cp "$SRC_DIR/skippy_assistant.py" "$INSTALL_DIR/skippy_assistant.py"
+mkdir -p "$INSTALL_DIR/wakewords"   # drop trained .onnx wake word models here
 sed -i "s|^PIPER_VOICE = .*|PIPER_VOICE = \"$INSTALL_DIR/voices/$VOICE_NAME.onnx\"|" \
     "$INSTALL_DIR/skippy_assistant.py"
 sed -i "s|^LLM_MODEL = \"[^\"]*\"|LLM_MODEL = \"$LLM_MODEL\"|" \
@@ -120,4 +121,5 @@ fi
 
 say "Done!"
 echo "Run it with:  $INSTALL_DIR/run.sh"
-echo "Say the wake word (currently 'hey jarvis') and talk."
+echo "Say: \"hey skippy\", \"hey shithead\", or \"skippy\", then talk."
+echo "To train custom wake word models, see training/README.md"

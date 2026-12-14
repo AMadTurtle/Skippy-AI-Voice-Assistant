@@ -14,6 +14,8 @@ A local voice assistant: wake word → faster-whisper STT → Ollama LLM → Pip
 | `install.sh` | Ubuntu installer: apt packages, Ollama, venv, models, Piper voice, `run.sh`, optional systemd user service. |
 | `requirements.txt` | Python dependencies (mirrors what `install.sh` pip-installs). |
 | `ai-manifest.json` | Structured build/run metadata for tools and agents. |
+| `training/` | `record_samples.py` (record your own voice for wake word training/testing) and `README.md` (training guide). |
+| `wakewords/` | Created by the installer; trained openWakeWord `.onnx` models go here (git-ignored). |
 
 ## Build and run
 
@@ -37,12 +39,13 @@ Edit constants at the top of `skippy_assistant.py`, or override installer defaul
 - Replies are spoken aloud: the system prompt forbids lists, markdown, emojis, and stage directions. Preserve that when editing the persona.
 - Persona must be written in original words. Do not paste text from the *Expeditionary Force* books.
 - Do not add voice cloning of real people (including audiobook narrators).
+- Wake phrases live in `WAKE_PHRASES`; keep matching fuzzy (Whisper splits and mangles names). Do not remove the user's chosen phrases.
 - Stream LLM output and speak per sentence to keep latency low.
 - Keep GPU memory within 8 GB: roughly 5 GB for an 8B Q4 model plus 1-2 GB for Whisper `small.en`.
 
 ## Known limitations and likely tasks
 
-1. Wake word is the stock `hey_jarvis` placeholder; a custom "hey skippy" model needs training (openWakeWord training notebook).
+1. Default wake detection is Whisper phrase matching (`WAKE_PHRASES`: "hey skippy", "hey shithead", "skippy"). It transcribes every utterance, so idle load is higher and mishearings need fuzzy matching. Trained openWakeWord models in `wakewords/` are used automatically when present (`WAKE_MODE = "auto"`). Training itself is not automated here; see `training/README.md`.
 2. `speak()` launches the `piper` CLI per sentence; load the voice in-process to cut latency.
 3. No tool calling yet (timers, weather, Home Assistant). Add via Ollama tool-calling with a small tool set.
 4. Silence detection is a simple RMS threshold; consider a VAD.
