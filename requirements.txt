@@ -1,0 +1,10 @@
+numpy
+sounddevice
+soundfile
+ollama
+onnxruntime
+openwakeword
+faster-whisper
+piper-tts
+nvidia-cublas-cu12
+nvidia-cudnn-cu12

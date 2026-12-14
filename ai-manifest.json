@@ -1,0 +1,62 @@
+{
+  "manifest_version": "1.0",
+  "name": "skippy-voice-assistant",
+  "description": "Fully local Siri-style voice assistant with a sarcastic Skippy-inspired persona. Pipeline: wake word, faster-whisper, Ollama, Piper.",
+  "license": "MIT",
+  "entrypoint": "skippy_assistant.py",
+  "human_docs": ["README.md", "AGENTS.md"],
+  "platform": {
+    "os": ["Ubuntu 22.04", "Ubuntu 24.04"],
+    "gpu": "NVIDIA, 8 GB+ VRAM (CUDA 12)",
+    "audio": ["microphone", "speakers"],
+    "network_required_during_install": true,
+    "network_required_at_runtime": false
+  },
+  "components": {
+    "wake_word": { "tool": "openWakeWord", "default_model": "hey_jarvis", "note": "placeholder; custom 'hey skippy' not yet trained" },
+    "stt": { "tool": "faster-whisper", "default_model": "small.en", "device": "cuda", "compute_type": "float16" },
+    "llm": { "tool": "Ollama", "default_model": "llama3.1:8b", "endpoint": "http://127.0.0.1:11434" },
+    "tts": { "tool": "Piper", "default_voice": "en_US-ryan-high" }
+  },
+  "install": {
+    "script": "install.sh",
+    "command": "chmod +x install.sh && ./install.sh",
+    "optional_flags": ["--service"],
+    "run_as_root": false,
+    "uses_sudo": true,
+    "install_dir_default": "~/skippy",
+    "env_overrides": {
+      "INSTALL_DIR": "~/skippy",
+      "LLM_MODEL": "llama3.1:8b",
+      "VOICE_NAME": "en_US-ryan-high"
+    },
+    "notes": ["If VOICE_NAME changes, update VOICE_PATH in install.sh to match the Piper voices repo folder."]
+  },
+  "run": {
+    "command": "~/skippy/run.sh",
+    "service": "systemctl --user status skippy.service",
+    "logs": "journalctl --user -u skippy -f"
+  },
+  "configuration": {
+    "file": "skippy_assistant.py",
+    "settings": ["WAKE_MODEL", "WAKE_THRESHOLD", "LLM_MODEL", "PIPER_VOICE", "SILENCE_RMS", "SILENCE_SECONDS", "MAX_RECORD_SECONDS", "MAX_HISTORY", "SYSTEM_PROMPT"]
+  },
+  "verification": [
+    "nvidia-smi shows the GPU",
+    "curl -s http://127.0.0.1:11434/api/tags lists the pulled model",
+    "~/skippy/run.sh prints 'Ready.' and responds to the wake word"
+  ],
+  "constraints": [
+    "Keep local-first; no required cloud dependencies.",
+    "Spoken replies only: no lists, markdown, emojis, or stage directions in persona output.",
+    "Persona text must be original; do not include text from the Expeditionary Force books.",
+    "No voice cloning of real people or audiobook narrators.",
+    "Stay within 8 GB VRAM (about 5 GB 8B Q4 LLM plus 1-2 GB Whisper small.en)."
+  ],
+  "known_issues": [
+    "Wake word is a placeholder.",
+    "Piper CLI is launched per sentence; flags vary across piper-tts releases.",
+    "Installer and script were written without being run on target hardware; expect first-run fixes."
+  ],
+  "roadmap": ["custom 'hey skippy' wake word", "tool calling (timers, weather, Home Assistant)", "in-process Piper", "VAD-based end-of-speech detection"]
+}
