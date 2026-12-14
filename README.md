@@ -42,6 +42,30 @@ LLM_MODEL=qwen2.5:7b VOICE_NAME=en_US-lessac-high ./install.sh
 
 If you change `VOICE_NAME`, also update `VOICE_PATH` near the top of `install.sh` to match that voice's folder in the [Piper voices repo](https://huggingface.co/rhasspy/piper-voices).
 
+## Integrations: let Skippy see and control your network
+
+Skippy can talk to apps on your network, such as **Jellyfin** and **NetHub**. While the assistant runs, open **<http://localhost:8765/>** to set them up:
+
+1. **Enable** an integration, enter its URL and credentials, and press **Save & test connection**.
+2. Leave **Allow control** off for a read-only Skippy (search, "what's playing?", status). Turn it on to let him act (play, pause, volume, send commands).
+3. Ask out loud: *"Hey Skippy, what's new on Jellyfin?"*, *"Play Arrival in the living room."*
+
+Changes apply immediately, with no restart.
+
+| Integration | What Skippy can do |
+|---|---|
+| **Jellyfin** | Search your library, list what was added recently, say what's playing, list players. With control: play something on a chosen device, pause/resume/stop/skip, set volume. Needs an API key (Jellyfin Dashboard > API Keys). |
+| **NetHub / any REST app** | You define the actions on the page: a name, what it does, the HTTP method, a path (with `{placeholders}` Skippy fills in), and an optional query or JSON body. Supports bearer, custom-header and basic auth. |
+
+**Safety**
+
+- The page listens on `127.0.0.1` only. To reach it from another machine, set `web.host` and `web.token` in the config file; without a token it refuses to start on a network address.
+- API keys are stored in `~/.config/skippy/integrations.json` (owner-only permissions, outside the repo) and are never sent back to the browser.
+- Anything that changes something is hidden unless **Allow control** is on. For risky actions, tick **Ask me to say "yes" out loud first**; the assistant itself enforces that, not the AI model.
+- Skippy can only call what you've configured: fixed base URLs, with request values encoded so they can't redirect a call elsewhere.
+
+Add your own apps with **+ Add another custom REST app**. Run the tests with `python -m unittest discover -s tests -v`.
+
 ## Customizing
 
 All settings live at the top of `skippy_assistant.py`:
@@ -65,6 +89,7 @@ All settings live at the top of `skippy_assistant.py`:
 - Train and tune custom openWakeWord models from your own voice recordings (tools in `training/`)
 - Tool calling (timers, weather, Home Assistant)
 - In-process Piper for lower latency
+- More integrations (Home Assistant, Pi-hole, Proxmox, ...) using the same framework
 
 ## AI-assisted builds
 

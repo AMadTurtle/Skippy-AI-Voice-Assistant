@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skippy Integrations</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#667085; --line:#dde1e8;
+          --accent:#2f6fed; --danger:#c62828; --ok:#1b7f3b; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12151b; --card:#1b2029; --text:#e8ebf1; --muted:#9aa3b2; --line:#2c3340;
+            --accent:#6a9bff; --danger:#ff7b72; --ok:#4cc26b; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:15px/1.45 system-ui, sans-serif; }
+  header, main { max-width: 860px; margin: 0 auto; padding: 16px; }
+  header h1 { margin:0 0 4px; font-size:22px; }
+  header p { margin:0; color:var(--muted); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px;
+          padding:16px; margin-bottom:16px; }
+  .card h2 { margin:0 0 2px; font-size:18px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:12px; }
+  label { display:block; margin:10px 0 3px; font-size:13px; color:var(--muted); }
+  input[type=text], input[type=password], input[type=number], select, textarea {
+    width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px;
+    background:var(--bg); color:var(--text); font:inherit; }
+  textarea { font-family: ui-monospace, monospace; font-size:13px; min-height:60px; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; }
+  .row > * { flex:1 1 200px; }
+  .toggles { display:flex; gap:20px; flex-wrap:wrap; margin:6px 0; }
+  .toggles label { display:flex; align-items:center; gap:8px; margin:0; color:var(--text); font-size:15px; }
+  .warn { color:var(--danger); font-size:13px; margin:2px 0 8px; }
+  button { padding:8px 14px; border:1px solid var(--line); border-radius:6px; background:var(--card);
+           color:var(--text); font:inherit; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { color:var(--danger); }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:14px; align-items:center; }
+  .msg { font-size:13px; } .msg.ok { color:var(--ok); } .msg.bad { color:var(--danger); }
+  .tools { margin-top:12px; font-size:13px; color:var(--muted); }
+  .tools code { background:var(--bg); padding:1px 5px; border-radius:4px; }
+  .tools .off { opacity:.5; }
+  .action { border:1px solid var(--line); border-radius:8px; padding:10px; margin:10px 0; }
+  .hint { font-size:12px; color:var(--muted); margin-top:3px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Skippy Integrations</h1>
+  <p>Choose what Skippy can see and control on your network. Changes apply immediately.</p>
+</header>
+<main id="main"><p>Loading…</p></main>
+
+<script>
+let cfg = null;
+const state = {};            // working copy of each integration being edited
+const note = {};             // last status message per integration
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) e.append(kid instanceof Node ? kid : document.createTextNode(kid ?? ''));
+  return e;
+}
+
+async function api(path, opts = {}) {
+  const headers = { 'X-Skippy': '1', 'Content-Type': 'application/json' };
+  const tok = sessionStorage.getItem('skippy-token');
+  if (tok) headers.Authorization = 'Bearer ' + tok;
+  const r = await fetch(path, { ...opts, headers });
+  if (r.status === 401) {
+    const t = prompt('This page is protected. Enter the web token from your config file:');
+    if (!t) throw new Error('Token required');
+    sessionStorage.setItem('skippy-token', t);
+    return api(path, opts);
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+// A text/number/select input bound to obj[key] (or obj[group][key]).
+function field(label, obj, key, { type = 'text', hint, options, placeholder, rows } = {}) {
+  let input;
+  if (options) {
+    input = el('select', {}, options.map(o => el('option', { value: o }, o)));
+    input.value = obj[key] ?? options[0];
+  } else if (rows) {
+    input = el('textarea', { rows, placeholder });
+    input.value = obj[key] ?? '';
+  } else {
+    input = el('input', { type, placeholder });
+    input.value = obj[key] ?? '';
+  }
+  input.addEventListener('input', () => { obj[key] = type === 'number' ? Number(input.value) : input.value; });
+  return el('div', {}, el('label', {}, label), input, hint ? el('div', { class: 'hint' }, hint) : '');
+}
+
+function toggle(label, obj, key) {
+  const cb = el('input', { type: 'checkbox' });
+  cb.checked = !!obj[key];
+  cb.addEventListener('change', () => { obj[key] = cb.checked; });
+  return el('label', {}, cb, label);
+}
+
+function actionEditor(c) {
+  const wrap = el('div', {});
+  const redraw = () => {
+    wrap.replaceChildren(...c.actions.map((a, i) => el('div', { class: 'action' },
+      el('div', { class: 'row' },
+        field('Action name', a, 'name', { placeholder: 'lookup_device' }),
+        field('Method', a, 'method', { options: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] })),
+      field('What it does (the assistant reads this)', a, 'description', { placeholder: 'Find a device by name' }),
+      field('Path', a, 'path', { placeholder: '/api/devices/{name}' }),
+      field('Query string (optional)', a, 'query', { placeholder: 'verbose={verbose}' }),
+      field('JSON body (optional)', a, 'body', { rows: 3, placeholder: '{"room": "{room}"}' }),
+      el('div', { class: 'toggles' }, toggle('Ask me to say "yes" out loud first', a, 'confirm')),
+      el('button', { class: 'danger', onclick: () => { c.actions.splice(i, 1); redraw(); } }, 'Remove action'))));
+    wrap.append(el('button', { onclick: () => {
+      c.actions.push({ name: '', description: '', method: 'GET', path: '/', query: '', body: '', confirm: false });
+      redraw();
+    } }, '+ Add action'));
+  };
+  redraw();
+  return wrap;
+}
+
+function toolList(tools) {
+  if (!tools || !tools.length) return el('div', { class: 'tools' }, 'No tools yet.');
+  return el('div', { class: 'tools' }, 'Skippy can use: ',
+    tools.map(t => el('span', { class: t.available ? '' : 'off', title: t.description + (t.available ? '' : ' (not available: disabled, or control is off)') },
+      el('code', {}, t.name), t.confirm ? ' (asks first)' : '', ' ')));
+}
+
+function card(iid) {
+  const c = state[iid];
+  const isRest = c.type === 'rest';
+  const status = el('span', { class: 'msg' + (note[iid] ? (note[iid].ok ? ' ok' : ' bad') : '') }, note[iid]?.text || '');
+  const setNote = (ok, text) => { note[iid] = { ok, text }; status.className = 'msg ' + (ok ? 'ok' : 'bad'); status.textContent = text; };
+
+  const save = async () => {
+    try {
+      const r = await api('/api/integrations/' + iid, { method: 'PUT', body: JSON.stringify(c) });
+      cfg.integrations[iid] = r.integration; state[iid] = structuredClone(r.integration);
+      render(); note[iid] = { ok: true, text: 'Saved.' }; render();
+    } catch (e) { setNote(false, e.message); }
+  };
+  const test = async () => {
+    setNote(true, 'Saving and testing…');
+    try {
+      await api('/api/integrations/' + iid, { method: 'PUT', body: JSON.stringify(c) });
+      const r = await api('/api/integrations/' + iid + '/test', { method: 'POST', body: '{}' });
+      setNote(r.ok, r.message);
+    } catch (e) { setNote(false, e.message); }
+  };
+  const del = async () => {
+    if (!confirm('Delete ' + c.name + '?')) return;
+    try { await api('/api/integrations/' + iid, { method: 'DELETE' }); await load(); } catch (e) { setNote(false, e.message); }
+  };
+
+  return el('section', { class: 'card' },
+    el('h2', {}, c.name || iid),
+    el('div', { class: 'sub' }, isRest ? 'Custom REST app (anything with an HTTP API)' : 'Jellyfin media server'),
+    el('div', { class: 'toggles' },
+      toggle('Enabled', c, 'enabled'),
+      toggle('Allow control (play, change, send commands)', c, 'allow_control')),
+    el('div', { class: 'warn' }, c.allow_control ? 'Control is on: Skippy can change things in this app when you ask.' : ''),
+    el('div', { class: 'row' }, field('Display name', c, 'name'), field('Base URL', c, 'base_url', { placeholder: 'http://192.168.1.50:8096' })),
+    isRest ? '' : el('div', { class: 'row' },
+      field('API key', c, 'api_key', { type: 'password', hint: 'Jellyfin: Dashboard > API Keys. Stored only on this machine.' }),
+      field('Jellyfin user (optional)', c, 'user', { hint: 'Whose library and watch history to use. Defaults to an admin.' })),
+    isRest ? el('div', {},
+      el('div', { class: 'row' },
+        field('Authentication', c.auth, 'type', { options: ['none', 'bearer', 'header', 'basic'] }),
+        field('Test path', c, 'test_path', { hint: 'Fetched (GET) by the Test button.' })),
+      el('div', { class: 'row' },
+        field('Bearer token', c.auth, 'token', { type: 'password' }),
+        field('Header name', c.auth, 'header_name', { placeholder: 'X-Api-Key' }),
+        field('Header value', c.auth, 'header_value', { type: 'password' })),
+      el('div', { class: 'row' },
+        field('Username (basic auth)', c.auth, 'username'),
+        field('Password (basic auth)', c.auth, 'password', { type: 'password' })),
+      el('h3', {}, 'Actions'),
+      el('div', { class: 'hint' }, 'Each action is one thing Skippy may do. Use {name} placeholders in the path, query or body for values he should fill in. Non-GET actions need "Allow control".'),
+      actionEditor(c)) : '',
+    el('div', { class: 'row' }, field('Timeout (seconds)', c, 'timeout', { type: 'number' }),
+      el('div', {}, el('label', {}, 'Certificate'), toggle('Verify HTTPS certificate (turn off for self-signed)', c, 'verify_tls'))),
+    el('div', { class: 'actions' },
+      el('button', { class: 'primary', onclick: save }, 'Save'),
+      el('button', { onclick: test }, 'Save & test connection'),
+      isRest ? el('button', { class: 'danger', onclick: del }, 'Delete') : '', status),
+    toolList(cfg.integrations[iid].tools));
+}
+
+function render() {
+  const main = document.getElementById('main');
+  main.replaceChildren(
+    ...Object.keys(cfg.integrations).map(card),
+    el('div', { class: 'actions' }, el('button', { onclick: addRest }, '+ Add another custom REST app')),
+    el('p', { class: 'hint' }, 'Settings page: ' + cfg.web.host + ':' + cfg.web.port +
+      (cfg.web.token_set ? ' (token protected)' : ' (local only)') + '. Change host, port or token in the config file, then restart.'));
+}
+
+async function addRest() {
+  const iid = (prompt('Short id for the app (lowercase letters, digits, underscores), e.g. pihole') || '').trim();
+  if (!iid) return;
+  const blank = { type: 'rest', name: iid, enabled: false, allow_control: false, base_url: '',
+    auth: { type: 'none', token: '', header_name: '', header_value: '', username: '', password: '' },
+    verify_tls: true, timeout: 8, test_path: '/', actions: [] };
+  try {
+    await api('/api/integrations/' + iid, { method: 'PUT', body: JSON.stringify(blank) });
+    await load();
+  } catch (e) { alert(e.message); }
+}
+
+async function load() {
+  cfg = await api('/api/config');
+  for (const [iid, c] of Object.entries(cfg.integrations)) state[iid] = structuredClone(c);
+  for (const iid of Object.keys(state)) if (!cfg.integrations[iid]) delete state[iid];
+  render();
+}
+
+load().catch(e => { document.getElementById('main').textContent = 'Could not load settings: ' + e.message; });
+</script>
+</body>
+</html>

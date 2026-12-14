@@ -54,6 +54,24 @@
     "tts": {
       "tool": "Piper",
       "default_voice": "en_US-ryan-high"
+    },
+    "integrations": {
+      "package": "skippy_integrations/",
+      "settings_page": "http://localhost:8765/",
+      "config_file": "~/.config/skippy/integrations.json (override with SKIPPY_CONFIG)",
+      "built_in": {
+        "jellyfin": "search, now playing, players, latest, stats; control: play, transport, volume",
+        "rest": "user-defined actions with {placeholders}; used for NetHub"
+      },
+      "llm_requirement": "Ollama model with tool-calling support (llama3.1:8b works)",
+      "security": [
+        "loopback-only by default",
+        "token required for non-loopback binding",
+        "secrets masked in API",
+        "control tools hidden unless allow_control",
+        "spoken confirmation enforced in code",
+        "redirects never followed"
+      ]
     }
   },
   "install": {
@@ -97,6 +115,7 @@
     ]
   },
   "verification": [
+    "python -m unittest discover -s tests -v passes",
     "nvidia-smi shows the GPU",
     "curl -s http://127.0.0.1:11434/api/tags lists the pulled model",
     "~/skippy/run.sh prints 'Ready.' and responds to the wake word"
@@ -111,13 +130,15 @@
   "known_issues": [
     "Wake phrases use Whisper matching by default (higher idle load); trained models are optional and not yet produced.",
     "Piper CLI is launched per sentence; flags vary across piper-tts releases.",
-    "Installer and script were written without being run on target hardware; expect first-run fixes."
+    "Installer and script were written without being run on target hardware; expect first-run fixes.",
+    "Jellyfin and REST integrations are tested against mock servers only, not a live Jellyfin or NetHub."
   ],
   "roadmap": [
     "train and tune custom openWakeWord models from the user's recordings",
     "tool calling (timers, weather, Home Assistant)",
     "in-process Piper",
-    "VAD-based end-of-speech detection"
+    "VAD-based end-of-speech detection",
+    "more integrations (Home Assistant, Pi-hole, Proxmox)"
   ],
   "training": {
     "guide": "training/README.md",

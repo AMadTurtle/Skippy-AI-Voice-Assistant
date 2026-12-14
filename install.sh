@@ -18,6 +18,7 @@ warn() { printf '\033[1;33mWARNING: %s\033[0m\n' "$*"; }
 die() { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 
 [[ $EUID -eq 0 ]] && die "Run as your normal user, not root. The script uses sudo where needed."
+[[ -d "$SRC_DIR/skippy_integrations" ]] || die "skippy_integrations/ must be in the same folder as install.sh"
 [[ -f "$SRC_DIR/skippy_assistant.py" ]] || die "skippy_assistant.py must be in the same folder as install.sh"
 grep -qi ubuntu /etc/os-release || warn "This is not Ubuntu; continuing anyway, but apt steps may fail."
 
@@ -77,6 +78,8 @@ python -c "import openwakeword; openwakeword.utils.download_models()"
 # 7. Install the assistant and point it at the voice file
 say "Installing assistant script"
 cp "$SRC_DIR/skippy_assistant.py" "$INSTALL_DIR/skippy_assistant.py"
+rm -rf "$INSTALL_DIR/skippy_integrations"
+cp -r "$SRC_DIR/skippy_integrations" "$INSTALL_DIR/skippy_integrations"
 mkdir -p "$INSTALL_DIR/wakewords"   # drop trained .onnx wake word models here
 sed -i "s|^PIPER_VOICE = .*|PIPER_VOICE = \"$INSTALL_DIR/voices/$VOICE_NAME.onnx\"|" \
     "$INSTALL_DIR/skippy_assistant.py"
@@ -122,4 +125,5 @@ fi
 say "Done!"
 echo "Run it with:  $INSTALL_DIR/run.sh"
 echo "Say: \"hey skippy\", \"hey shithead\", or \"skippy\", then talk."
+echo "Integrations (Jellyfin, NetHub, ...): open http://localhost:8765/ while the assistant is running."
 echo "To train custom wake word models, see training/README.md"

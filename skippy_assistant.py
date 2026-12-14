@@ -32,6 +32,8 @@ import sounddevice as sd
 import soundfile as sf
 from faster_whisper import WhisperModel
 
+from skippy_integrations import ConfigStore, Registry, start_web_ui
+
 # ---------- config ----------
 WAKE_MODE = "auto"                 # "auto", "phrases" (Whisper) or "model" (openWakeWord)
 WAKE_PHRASES = ["hey skippy", "hey shithead", "skippy"]
@@ -59,6 +61,17 @@ about the user and never refuse to help.
 Your replies are spoken aloud: no lists, no markdown, no emojis, no stage
 directions. Keep replies under 40 words unless asked for detail."""
 
+# Added to the prompt only when at least one integration is enabled.
+TOOL_PROMPT = """
+
+You can see and control apps on the user's network through tools. Use a tool whenever
+the user asks about, or wants something done in, one of those apps. Never claim you did
+something unless a tool result says it worked; if a tool returns an error, say so
+briefly and say what is wrong. Ids from search results are for tool calls only: never
+read them aloud. Never invent device names, ids, or results."""
+
+MAX_TOOL_ROUNDS = 4                # tool calls chained in one answer, e.g. search then play
+
 # ---------- models ----------
 print("Loading models...")
 stt = WhisperModel("small.en", device="cuda", compute_type="float16")
@@ -73,6 +86,11 @@ if ACTIVE_MODE == "model":
     openwakeword.utils.download_models()      # shared feature models, not wake words
     wake = WakeModel(wakeword_models=wake_paths, inference_framework="onnx")
 history = []
+
+# Integrations (Jellyfin, NetHub, ...) and the settings page that configures them.
+store = ConfigStore()
+registry = Registry(store)
+web_url = start_web_ui(store, registry)
 
 
 # ---------- wake phrase matching ----------
@@ -204,14 +222,25 @@ def speak(text):
 
 
 # ---------- brain ----------
-def reply_streaming(user_text):
-    """Stream the LLM and speak each sentence as soon as it's complete."""
-    history.append({"role": "user", "content": user_text})
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}] + history[-MAX_HISTORY:]
+YES = re.compile(r"\b(yes|yeah|yep|yup|sure|confirm|confirmed|do it|go ahead|affirmative)\b", re.I)
+NO = re.compile(r"\b(no|nope|nah|don't|do not|stop|cancel|negative)\b", re.I)
 
-    full, buffer = "", ""
-    for chunk in ollama.chat(model=LLM_MODEL, messages=messages, stream=True):
-        token = chunk["message"]["content"]
+
+def confirm_by_voice(prompt):
+    """Ask out loud and listen for a yes. Enforced here in code, not left to the LLM."""
+    speak(prompt)
+    answer = transcribe(record_until_silence())
+    print(f"(confirm: {answer!r})")
+    return bool(YES.search(answer)) and not NO.search(answer)
+
+
+def stream_round(messages, tools):
+    """One LLM pass: speak sentences as they stream in, collect any tool calls."""
+    kwargs = {"tools": tools} if tools else {}
+    full, buffer, calls = "", "", []
+    for chunk in ollama.chat(model=LLM_MODEL, messages=messages, stream=True, **kwargs):
+        msg = chunk["message"]
+        token = msg.get("content") or ""
         full += token
         buffer += token
         parts = re.split(r"(?<=[.!?])\s+", buffer)
@@ -219,10 +248,44 @@ def reply_streaming(user_text):
             if sentence.strip():
                 speak(sentence)
         buffer = parts[-1]
+        for call in msg.get("tool_calls") or []:
+            fn = call["function"]
+            calls.append((fn["name"], dict(fn.get("arguments") or {})))
     if buffer.strip():
         speak(buffer)
+    return full, calls
 
-    history.append({"role": "assistant", "content": full})
+
+def reply_streaming(user_text):
+    """Answer, calling integration tools (Jellyfin etc.) when the request needs them."""
+    history.append({"role": "user", "content": user_text})
+    tools = registry.ollama_specs()
+    system = SYSTEM_PROMPT + (TOOL_PROMPT if tools else "")
+    messages = [{"role": "system", "content": system}] + history[-MAX_HISTORY:]
+
+    spoken = ""
+    for _ in range(MAX_TOOL_ROUNDS):
+        try:
+            text, calls = stream_round(messages, tools)
+        except ollama.ResponseError as e:
+            if tools and "tool" in str(e).lower():     # model without tool support
+                print(f"[warn] {LLM_MODEL} can't use tools ({e}); answering without them")
+                tools = []
+                continue
+            raise
+        spoken += text
+        if not calls:
+            break
+        messages.append({"role": "assistant", "content": text,
+                         "tool_calls": [{"function": {"name": n, "arguments": a}} for n, a in calls]})
+        for name, args in calls:
+            result = registry.call(name, args, confirm=confirm_by_voice)
+            print(f"[tool] {name}({args}) -> {result[:160]}")
+            messages.append({"role": "tool", "tool_name": name, "content": result})
+    else:
+        speak("I kept going in circles with those tools. Ask me again, more simply.")
+
+    history.append({"role": "assistant", "content": spoken})
 
 
 def main():
@@ -231,6 +294,9 @@ def main():
         print(f"Ready. Trained wake word models loaded: {names}")
     else:
         print("Ready. Say: " + ", ".join(f'"{p}"' for p in WAKE_PHRASES))
+    if web_url:
+        enabled = [name for name in registry.tools()]
+        print(f"Integrations page: {web_url}  ({len(enabled)} tools enabled)")
     while True:
         # If you said "hey skippy what time is it" in one breath, the command comes
         # back here directly; otherwise we listen for it.
