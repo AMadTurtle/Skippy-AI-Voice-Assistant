@@ -60,7 +60,7 @@
       "settings_page": "http://localhost:8765/",
       "config_file": "~/.config/skippy/integrations.json (override with SKIPPY_CONFIG)",
       "built_in": {
-        "jellyfin": "search, now playing, players, latest, stats; control: play, transport, volume",
+        "jellyfin": "search, now playing, players, latest, stats, show queue; control: play, queue (next/end, shows expand to episodes, albums to tracks, idle player starts first item), transport, volume",
         "rest": "user-defined actions with {placeholders}; used for NetHub"
       },
       "llm_requirement": "Ollama model with tool-calling support (llama3.1:8b works)",
@@ -131,7 +131,8 @@
     "Wake phrases use Whisper matching by default (higher idle load); trained models are optional and not yet produced.",
     "Piper CLI is launched per sentence; flags vary across piper-tts releases.",
     "Installer and script were written without being run on target hardware; expect first-run fixes.",
-    "Jellyfin and REST integrations are tested against mock servers only, not a live Jellyfin or NetHub."
+    "Jellyfin and REST integrations are tested against mock servers only, not a live Jellyfin or NetHub.",
+    "Jellyfin queueing uses the remote-control PlayNext/PlayLast commands; how an idle or unusual client handles them varies by client app."
   ],
   "roadmap": [
     "train and tune custom openWakeWord models from the user's recordings",

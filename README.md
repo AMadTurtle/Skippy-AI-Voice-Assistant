@@ -48,13 +48,13 @@ Skippy can talk to apps on your network, such as **Jellyfin** and **NetHub**. Wh
 
 1. **Enable** an integration, enter its URL and credentials, and press **Save & test connection**.
 2. Leave **Allow control** off for a read-only Skippy (search, "what's playing?", status). Turn it on to let him act (play, pause, volume, send commands).
-3. Ask out loud: *"Hey Skippy, what's new on Jellyfin?"*, *"Play Arrival in the living room."*
+3. Ask out loud: *"Hey Skippy, what's new on Jellyfin?"*, *"Play Arrival in the living room."*, *"Queue up Dune next."*, *"Add the next three episodes of Severance to the bedroom TV."*
 
 Changes apply immediately, with no restart.
 
 | Integration | What Skippy can do |
 |---|---|
-| **Jellyfin** | Search your library, list what was added recently, say what's playing, list players. With control: play something on a chosen device, pause/resume/stop/skip, set volume. Needs an API key (Jellyfin Dashboard > API Keys). |
+| **Jellyfin** | Search your library, list what was added recently, say what's playing, list players. With control: play something on a chosen device, **queue things up** (next, or at the end; a show queues its next episodes, an album its tracks), pause/resume/stop/skip, set volume. Also reads back what's queued. Needs an API key (Jellyfin Dashboard > API Keys). |
 | **NetHub / any REST app** | You define the actions on the page: a name, what it does, the HTTP method, a path (with `{placeholders}` Skippy fills in), and an optional query or JSON body. Supports bearer, custom-header and basic auth. |
 
 **Safety**

@@ -1,7 +1,7 @@
-"""Jellyfin: search the library, see what's playing, and control playback.
+"""Jellyfin: search the library, see what's playing, queue things up, and control playback.
 
-Uses a Jellyfin API key (Dashboard > API Keys). Control tools (play, pause, volume...)
-only exist when "Allow control" is switched on for the integration.
+Uses a Jellyfin API key (Dashboard > API Keys). Control tools (play, queue, pause,
+volume...) only exist when "Allow control" is switched on for the integration.
 """
 
 from difflib import SequenceMatcher
@@ -13,17 +13,24 @@ MEDIA_TYPES = {
     "movie": "Movie", "show": "Series", "series": "Series", "episode": "Episode",
     "music": "Audio,MusicAlbum", "song": "Audio", "album": "MusicAlbum",
 }
+MAX_QUEUE_ITEMS = 25
 TRANSPORT = {"pause": "Pause", "resume": "Unpause", "stop": "Stop",
              "next": "NextTrack", "previous": "PreviousTrack"}
 
 
-def fmt_item(i):
+def fmt_name(i):
+    """A title fit to be read aloud: no type tag, no id."""
     kind, name, year = i.get("Type", "?"), i.get("Name", "?"), i.get("ProductionYear")
     if kind == "Episode":
         name = f"{i.get('SeriesName', '?')} S{i.get('ParentIndexNumber', '?')}E{i.get('IndexNumber', '?')} - {name}"
     elif kind in ("Audio", "MusicAlbum") and i.get("Artists"):
         name = f"{name} by {', '.join(i['Artists'][:2])}"
-    return f"{name}{f' ({year})' if year else ''} [{kind}] id={i.get('Id')}"
+    return f"{name}{f' ({year})' if year else ''}"
+
+
+def fmt_item(i):
+    """Search-result line for the model: title, type and the id it needs for later calls."""
+    return f"{fmt_name(i)} [{i.get('Type', '?')}] id={i.get('Id')}"
 
 
 def fmt_time(ticks):
@@ -110,7 +117,7 @@ class Jellyfin(Integration):
             if item:
                 ps = s.get("PlayState", {})
                 state = "paused" if ps.get("IsPaused") else "playing"
-                lines.append(f"{self._label(s)}: {fmt_item(item).rsplit(' id=', 1)[0]}, {state}, "
+                lines.append(f"{self._label(s)}: {fmt_name(item)}, {state}, "
                              f"{fmt_time(ps.get('PositionTicks'))} of {fmt_time(item.get('RunTimeTicks'))}")
         return "\n".join(lines) or "Nothing is playing."
 
@@ -146,7 +153,92 @@ class Jellyfin(Integration):
             item = eps[0]
         self._req("POST", f"/Sessions/{quote(player['Id'])}/Playing",
                   {"playCommand": "PlayNow", "itemIds": item["Id"]})
-        return f"Started {fmt_item(item).rsplit(' id=', 1)[0]} on {player.get('DeviceName')}."
+        return f"Started {fmt_name(item)} on {player.get('DeviceName')}."
+
+    # -- queue -------------------------------------------------------------
+    def _expand(self, item_id, count):
+        """Turn one search-result id into the playable items to queue.
+
+        Shows become their next `count` episodes, albums become their tracks;
+        anything else (movie, episode, song) is queued as is.
+        """
+        uid = self._user_id()
+        found = self._req("GET", "/Items", {"ids": item_id, "userId": uid}).get("Items", [])
+        if not found:
+            raise IntegrationError(f"id {item_id} doesn't exist; search again")
+        item = found[0]
+        if item.get("Type") == "Series":
+            nxt = self._req("GET", "/Shows/NextUp", {"seriesId": item_id, "userId": uid, "limit": 1}).get("Items", [])
+            params = {"userId": uid, "limit": count}
+            if nxt:
+                params["startItemId"] = nxt[0]["Id"]
+            eps = self._req("GET", f"/Shows/{quote(item_id)}/Episodes", params).get("Items", [])
+            if not eps:
+                raise IntegrationError("that show has no episodes")
+            return eps[:count]
+        if item.get("Type") == "MusicAlbum":
+            tracks = self._req("GET", "/Items", {
+                "parentId": item_id, "userId": uid, "Recursive": "true", "includeItemTypes": "Audio",
+                "sortBy": "ParentIndexNumber,IndexNumber"}).get("Items", [])
+            if not tracks:
+                raise IntegrationError("that album has no tracks")
+            return tracks
+        return [item]
+
+    def _queue(self, a):
+        player = self._pick_player(a.get("player"))
+        ids = [i.strip() for i in str(a["item_ids"]).replace(" ", ",").split(",") if i.strip()]
+        if not ids:
+            raise IntegrationError("no item ids given; search first")
+        if len(ids) > MAX_QUEUE_ITEMS:
+            raise IntegrationError(f"that's more than {MAX_QUEUE_ITEMS} items at once")
+        count = max(1, min(int(a.get("episodes") or 1), 10))
+        items = []
+        for item_id in ids:
+            items.extend(self._expand(item_id, count))
+        items = items[:MAX_QUEUE_ITEMS]
+        where = "next" if str(a.get("position", "end")).lower() in ("next", "front", "top") else "end"
+        sid, device = quote(player["Id"]), player.get("DeviceName")
+        names = [fmt_name(i) for i in items]
+        shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+        if not player.get("NowPlayingItem"):
+            # An idle player has no queue to add to, so start the first item and queue the rest.
+            self._req("POST", f"/Sessions/{sid}/Playing", {"playCommand": "PlayNow", "itemIds": items[0]["Id"]})
+            rest = items[1:]
+            if rest:
+                self._req("POST", f"/Sessions/{sid}/Playing",
+                          {"playCommand": "PlayLast", "itemIds": ",".join(i["Id"] for i in rest)})
+            return (f"Nothing was playing on {device}, so I started {names[0]}"
+                    + (f" and queued {len(rest)} more." if rest else "."))
+
+        self._req("POST", f"/Sessions/{sid}/Playing", {
+            "playCommand": "PlayNext" if where == "next" else "PlayLast",
+            "itemIds": ",".join(i["Id"] for i in items)})
+        return f"Queued {shown} {'to play next' if where == 'next' else 'at the end of the queue'} on {device}."
+
+    def _show_queue(self, a):
+        if a.get("player"):
+            players = [self._pick_player(a["player"])]
+        else:
+            players = self._players()
+        players = [p for p in players if p.get("NowPlayingQueue")]
+        if not players:
+            return "Nothing is queued."
+        out = []
+        for p in players:
+            ids = [q["Id"] for q in p["NowPlayingQueue"] if q.get("Id")]
+            names = {}
+            if ids:
+                got = self._req("GET", "/Items", {"ids": ",".join(ids[:MAX_QUEUE_ITEMS]), "userId": self._user_id()})
+                names = {i["Id"]: fmt_name(i) for i in got.get("Items", [])}
+            playing = (p.get("NowPlayingItem") or {}).get("Id")
+            upcoming = [names.get(i, "an item") for i in ids if i != playing]
+            line = f"{self._label(p)}: {len(upcoming)} up next"
+            if upcoming:
+                line += ": " + "; ".join(upcoming[:8]) + (f"; and {len(upcoming) - 8} more" if len(upcoming) > 8 else "")
+            out.append(line)
+        return "\n".join(out)
 
     def _transport(self, a):
         player = self._pick_player(a.get("player"))
@@ -180,6 +272,16 @@ class Jellyfin(Integration):
             Tool(f"{p}_play", "Play an item on a Jellyfin player. Search first to get the item id.", self._play,
                  {"item_id": {"type": "string", "description": "Id from a search result"}, "player": player},
                  ["item_id"], control=True),
+            Tool(f"{p}_queue", "Add things to a Jellyfin player's queue without interrupting what is playing. "
+                 "Search first to get ids. A show queues its next episodes, an album queues its tracks. "
+                 "If the player is idle, the first item starts playing.", self._queue,
+                 {"item_ids": {"type": "string", "description": "One or more ids from search results, comma-separated"},
+                  "position": {"type": "string", "description": "'next' to play right after the current item, or 'end' (default) for the end of the queue"},
+                  "episodes": {"type": "integer", "description": "For a show: how many episodes to queue (default 1, max 10)"},
+                  "player": player},
+                 ["item_ids"], control=True),
+            Tool(f"{p}_show_queue", "Say what is queued up next on Jellyfin players.", self._show_queue,
+                 {"player": player}),
             Tool(f"{p}_playback", "Pause, resume, stop, or skip on a Jellyfin player.", self._transport,
                  {"action": {"type": "string", "description": "pause, resume, stop, next or previous"}, "player": player},
                  ["action"], control=True),

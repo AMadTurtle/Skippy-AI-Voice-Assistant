@@ -25,7 +25,8 @@ SESSIONS = [
      "SupportsRemoteControl": True,
      "NowPlayingItem": {"Id": "m1", "Name": "Arrival", "Type": "Movie", "ProductionYear": 2016,
                         "RunTimeTicks": 69_600_000_000},
-     "PlayState": {"IsPaused": False, "PositionTicks": 12_000_000_000}},
+     "PlayState": {"IsPaused": False, "PositionTicks": 12_000_000_000},
+     "NowPlayingQueue": [{"Id": "m1"}, {"Id": "m2"}, {"Id": "m3"}]},
     {"Id": "s2", "DeviceName": "Bedroom Roku", "Client": "Roku", "UserName": "caden",
      "SupportsRemoteControl": True},
     {"Id": "s3", "DeviceName": "Web Browser", "Client": "Web", "UserName": "caden",
@@ -71,9 +72,22 @@ class Mock(BaseHTTPRequestHandler):
                 {"Id": "m1", "Name": "Arrival", "Type": "Movie", "ProductionYear": 2016},
                 {"Id": "e1", "Name": "Pilot", "Type": "Episode", "SeriesName": "Lost",
                  "ParentIndexNumber": 1, "IndexNumber": 1}]})
+        if p == "/Items" and "parentId" in q:
+            return self._reply(200, {"Items": [
+                {"Id": "t1", "Name": "Track One", "Type": "Audio"},
+                {"Id": "t2", "Name": "Track Two", "Type": "Audio"}]})
         if p == "/Items" and "ids" in q:
-            kind = "Series" if q["ids"] == "sr1" else "Movie"
-            return self._reply(200, {"Items": [{"Id": q["ids"], "Name": "Thing", "Type": kind}]})
+            names = {"m1": "Arrival", "m2": "Dune", "m3": "Sicario"}
+            items = []
+            for i in q["ids"].split(","):
+                kind = {"sr1": "Series", "al1": "MusicAlbum"}.get(i, "Movie")
+                items.append({"Id": i, "Name": names.get(i, "Thing"), "Type": kind})
+            return self._reply(200, {"Items": items})
+        if p == "/Shows/sr1/Episodes":
+            n = int(q.get("limit", 1))
+            return self._reply(200, {"Items": [
+                {"Id": f"ep{i}", "Name": f"E{i}", "Type": "Episode", "SeriesName": "Show",
+                 "ParentIndexNumber": 2, "IndexNumber": i} for i in range(3, 3 + n)]})
         if p == "/Shows/NextUp":
             return self._reply(200, {"Items": [{"Id": "ep9", "Name": "Next", "Type": "Episode",
                                                 "SeriesName": "Show", "ParentIndexNumber": 2, "IndexNumber": 3}]})
@@ -210,6 +224,80 @@ class JellyfinTests(Base):
         self.assertIn("Show S2E3", out)
         post = [e for e in Mock.log if e[0] == "POST"][0]
         self.assertEqual(post[2]["itemIds"], "ep9")
+
+    def posts(self):
+        return [e for e in Mock.log if e[0] == "POST"]
+
+    def test_queue_at_end_by_default(self):
+        self.jelly()
+        out = self.reg.call("jellyfin_queue", {"item_ids": "m2,m3", "player": "living room"})
+        self.assertIn("Queued Dune, Sicario at the end of the queue on Living Room TV", out)
+        post = self.posts()[0]
+        self.assertEqual(post[1], "/Sessions/s1/Playing")
+        self.assertEqual(post[2], {"playCommand": "PlayLast", "itemIds": "m2,m3"})
+
+    def test_queue_next(self):
+        self.jelly()
+        out = self.reg.call("jellyfin_queue", {"item_ids": "m2", "position": "next", "player": "tv"})
+        self.assertIn("to play next", out)
+        self.assertEqual(self.posts()[0][2]["playCommand"], "PlayNext")
+
+    def test_queue_to_idle_player_starts_first_and_queues_rest(self):
+        self.jelly()
+        out = self.reg.call("jellyfin_queue", {"item_ids": "m2,m3", "player": "bedroom"})
+        self.assertIn("Nothing was playing on Bedroom Roku", out)
+        self.assertIn("queued 1 more", out)
+        sent = [(e[1], e[2]) for e in self.posts()]
+        self.assertEqual(sent, [("/Sessions/s2/Playing", {"playCommand": "PlayNow", "itemIds": "m2"}),
+                                ("/Sessions/s2/Playing", {"playCommand": "PlayLast", "itemIds": "m3"})])
+
+    def test_queue_show_expands_to_episodes(self):
+        self.jelly()
+        out = self.reg.call("jellyfin_queue", {"item_ids": "sr1", "episodes": 3, "player": "tv"})
+        self.assertIn("Show S2E3", out)
+        self.assertEqual(self.posts()[0][2]["itemIds"], "ep3,ep4,ep5")
+        start = [e for e in Mock.log if e[1] == "/Shows/sr1/Episodes"][0]
+        self.assertEqual(start[2]["startItemId"], "ep9")      # begins at the next-up episode
+
+    def test_queue_album_expands_to_tracks(self):
+        self.jelly()
+        self.reg.call("jellyfin_queue", {"item_ids": "al1", "player": "tv"})
+        self.assertEqual(self.posts()[0][2]["itemIds"], "t1,t2")
+
+    def test_queue_rejects_bad_input(self):
+        self.jelly()
+        self.assertIn("Error", self.reg.call("jellyfin_queue", {"item_ids": "  ,", "player": "tv"}))
+        self.assertIn("more than 25", self.reg.call(
+            "jellyfin_queue", {"item_ids": ",".join(f"x{i}" for i in range(30)), "player": "tv"}))
+        self.assertIn("Error", self.reg.call("jellyfin_queue", {"item_ids": "m1"}))   # two players, none named
+        self.assertFalse(self.posts())
+
+    def test_queue_needs_allow_control_but_show_queue_does_not(self):
+        self.jelly(allow_control=False)
+        names = set(self.reg.tools())
+        self.assertNotIn("jellyfin_queue", names)
+        self.assertIn("jellyfin_show_queue", names)
+
+    def test_show_queue(self):
+        self.jelly()
+        out = self.reg.call("jellyfin_show_queue", {})
+        self.assertIn("Living Room TV", out)
+        self.assertIn("2 up next: Dune; Sicario", out)        # the playing item (m1) is excluded
+        self.assertNotIn("Bedroom", out)                      # no queue there
+        self.assertIn("Dune", self.reg.call("jellyfin_show_queue", {"player": "tv"}))
+        self.assertEqual(self.reg.call("jellyfin_show_queue", {"player": "bedroom"}), "Nothing is queued.")
+
+    def test_spoken_replies_have_no_type_tags_or_ids(self):
+        self.jelly()
+        replies = [
+            self.reg.call("jellyfin_now_playing", {}),
+            self.reg.call("jellyfin_play", {"item_id": "m1", "player": "bedroom"}),
+            self.reg.call("jellyfin_queue", {"item_ids": "m2,m3", "player": "tv"}),
+            self.reg.call("jellyfin_show_queue", {}),
+        ]
+        for r in replies:
+            self.assertNotRegex(r, r"\[(Movie|Episode|Audio|Series|MusicAlbum)\]|id=", r)
+        self.assertIn("id=m1", self.reg.call("jellyfin_search", {"query": "arr"}))   # search keeps ids for the model
 
     def test_ambiguous_player_asks_which(self):
         self.jelly()
