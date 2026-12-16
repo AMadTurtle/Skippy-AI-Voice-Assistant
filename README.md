@@ -55,7 +55,17 @@ Changes apply immediately, with no restart.
 | Integration | What Skippy can do |
 |---|---|
 | **Jellyfin** | Search your library, list what was added recently, say what's playing, list players. With control: play something on a chosen device, **queue things up** (next, or at the end; a show queues its next episodes, an album its tracks), pause/resume/stop/skip, set volume. Also reads back what's queued. Needs an API key (Jellyfin Dashboard > API Keys). |
+| **Spotify** | Search, say what's playing, list devices, playlists and the queue. With control: play a track, album, artist or playlist on a chosen device, **queue** things (Spotify only lets you append to the end), pause/skip, volume, shuffle/repeat. Needs **Spotify Premium** for playback control. |
+| **IR remotes** | Control TVs and similar gear through ESP32 IR blasters (firmware in [`firmware/esp32-ir/`](firmware/esp32-ir/README.md)). You define transmitters, devices and commands; **Learn from remote** captures a code by pointing a remote at the ESP32. "Turn on the living room TV", "volume up five times". |
 | **NetHub / any REST app** | You define the actions on the page: a name, what it does, the HTTP method, a path (with `{placeholders}` Skippy fills in), and an optional query or JSON body. Supports bearer, custom-header and basic auth. |
+
+**Spotify setup**
+
+1. At <https://developer.spotify.com/dashboard> create an app. Add the redirect URI shown on Skippy's Spotify card (it looks like `http://127.0.0.1:8765/spotify/callback`; Spotify requires `127.0.0.1`, not `localhost`).
+2. Paste the app's **Client ID** into Skippy's page (no client secret is needed; it uses PKCE), then press **Connect Spotify** and approve.
+3. On a headless server, forward the port first: `ssh -L 8765:127.0.0.1:8765 user@server`, then open the page locally.
+
+**IR setup**: build and flash an ESP32 (see the firmware README), add it as a transmitter on the **IR remotes** card, add a device, then learn or enter each command. The firmware is a first draft that has not been compiled or run on hardware yet.
 
 **Safety**
 

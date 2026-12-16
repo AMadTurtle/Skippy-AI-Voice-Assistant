@@ -68,7 +68,10 @@ You can see and control apps on the user's network through tools. Use a tool whe
 the user asks about, or wants something done in, one of those apps. Never claim you did
 something unless a tool result says it worked; if a tool returns an error, say so
 briefly and say what is wrong. Ids from search results are for tool calls only: never
-read them aloud. Never invent device names, ids, or results."""
+read them aloud. Never invent device names, ids, or results.
+Music (songs, artists, albums, playlists) goes to Spotify; movies and shows go to Jellyfin,
+unless the user names one. TVs and other IR devices are driven with the IR tools: use the
+`times` argument for repeated presses ("volume up five times"), not repeated calls."""
 
 MAX_TOOL_ROUNDS = 4                # tool calls chained in one answer, e.g. search then play
 

@@ -1,10 +1,12 @@
 """Turns the saved config into live tools the LLM can call."""
 
 from .base import IntegrationError, Tool, shorten
+from .ir import IRBlaster
 from .jellyfin import Jellyfin
 from .rest import RestApp
+from .spotify import Spotify
 
-KINDS = {"jellyfin": Jellyfin, "rest": RestApp}
+KINDS = {"jellyfin": Jellyfin, "rest": RestApp, "spotify": Spotify, "ir": IRBlaster}
 
 
 class Registry:
@@ -19,6 +21,7 @@ class Registry:
             cls = KINDS.get(cfg.get("type"))
             if cls and (cfg.get("enabled") or not only_enabled):
                 out[iid] = cls(iid, cfg)
+                out[iid].store = self.store
         return out
 
     def get(self, iid):

@@ -11,12 +11,15 @@ Safe defaults, because this page can hold API keys and switch on device control:
 """
 
 import hmac
+import html
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
+from . import spotify
+from .base import IntegrationError
 from .registry import Registry
 from .store import ConfigError
 
@@ -96,6 +99,9 @@ def make_handler(store, registry):
             if path in ("/", "/index.html"):
                 if self._allowed(api=False):
                     self._send(200, INDEX.read_bytes(), "text/html; charset=utf-8")
+            elif path == "/favicon.ico":
+                self.send_response(204)
+                self.end_headers()
             elif path == "/api/config":
                 if self._allowed(api=True):
                     cfg = store.masked()
@@ -103,8 +109,20 @@ def make_handler(store, registry):
                         c["tools"] = registry.describe(iid)
                     web = cfg["web"]
                     self._send(200, {"web": {"host": web["host"], "port": web["port"],
-                                             "token_set": bool(store.web().get("token"))},
+                                             "token_set": bool(store.web().get("token")),
+                                             "redirect_uri": self._redirect_uri()},
                                      "integrations": cfg["integrations"]})
+            elif path == "/api/spotify/login":
+                if self._allowed(api=True):
+                    iid = parse_qs(urlparse(self.path).query).get("id", ["spotify"])[0]
+                    self._guard(lambda: self._send(200, {
+                        "url": spotify.begin_login(store, iid, self._redirect_uri()),
+                        "redirect_uri": self._redirect_uri()}))
+            elif path == "/spotify/callback":
+                # Spotify sends the browser here. It can't carry our token, so the secret
+                # one-time "state" value created by the login step is what authorizes it.
+                if self._allowed(api=False):
+                    self._spotify_callback()
             else:
                 self._err(404, "not found")
 
@@ -131,14 +149,47 @@ def make_handler(store, registry):
                 self._guard(lambda: self._test(parts[2]))
             elif parts == ["api", "tools", "call"]:
                 self._guard(self._call_tool)
+            elif parts == ["api", "ir", "learn"]:
+                self._guard(self._learn)
             else:
                 self._err(404, "not found")
+
+        def _redirect_uri(self):
+            # Spotify only accepts a loopback IP (not "localhost") for plain-http redirects.
+            return f"http://127.0.0.1:{self.server.server_address[1]}/spotify/callback"
+
+        def _spotify_callback(self):
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            ok = False
+            if q.get("error"):
+                msg = f"Spotify said: {q['error']}. Nothing was changed."
+            else:
+                try:
+                    spotify.finish_login(store, q.get("state", ""), q.get("code", ""))
+                    ok, msg = True, "Spotify is connected."
+                except IntegrationError as e:
+                    msg = str(e)
+            page = ("<!doctype html><meta charset=utf-8><title>Spotify</title>"
+                    + ("<meta http-equiv=refresh content='2;url=/'>" if ok else "")
+                    + "<body style='font:16px system-ui;margin:3em;max-width:36em'>"
+                    + f"<h2>{'Connected' if ok else 'Could not connect'}</h2>"
+                    + f"<p>{html.escape(msg)}</p><p><a href='/'>Back to Skippy settings</a></p>")
+            self._send(200 if ok else 400, page.encode(), "text/html; charset=utf-8")
+
+        def _learn(self):
+            body = self._body()
+            integ = registry.get(str(body.get("integration", "ir")))
+            if not integ or not hasattr(integ, "learn"):
+                raise ConfigError("that integration can't learn IR codes")
+            try:
+                self._send(200, {"ok": True, "result": integ.learn(str(body.get("transmitter", "")))})
+            except IntegrationError as e:
+                self._send(200, {"ok": False, "message": str(e)})
 
         def _test(self, iid):
             integ = registry.get(iid)
             if not integ:
                 raise ConfigError("no such integration")
-            from .base import IntegrationError
             try:
                 self._send(200, {"ok": True, "message": integ.test()})
             except IntegrationError as e:
@@ -156,7 +207,7 @@ def make_handler(store, registry):
         def _guard(self, fn):
             try:
                 fn()
-            except ConfigError as e:
+            except (ConfigError, IntegrationError) as e:
                 self._err(400, str(e))
             except Exception as e:                       # noqa: BLE001
                 self._err(500, f"{type(e).__name__}: {e}")

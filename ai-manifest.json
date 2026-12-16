@@ -61,6 +61,8 @@
       "config_file": "~/.config/skippy/integrations.json (override with SKIPPY_CONFIG)",
       "built_in": {
         "jellyfin": "search, now playing, players, latest, stats, show queue; control: play, queue (next/end, shows expand to episodes, albums to tracks, idle player starts first item), transport, volume",
+        "spotify": "OAuth PKCE login via settings page; search, now playing, devices, queue, playlists; control: play, queue (append only), transport, volume, shuffle/repeat; needs Premium",
+        "ir": "ESP32 IR transmitters (firmware/esp32-ir/): ir_list, ir_send (control) with learn-from-remote in the settings page",
         "rest": "user-defined actions with {placeholders}; used for NetHub"
       },
       "llm_requirement": "Ollama model with tool-calling support (llama3.1:8b works)",
@@ -132,6 +134,9 @@
     "Piper CLI is launched per sentence; flags vary across piper-tts releases.",
     "Installer and script were written without being run on target hardware; expect first-run fixes.",
     "Jellyfin and REST integrations are tested against mock servers only, not a live Jellyfin or NetHub.",
+    "Spotify and IR integrations are tested against mock servers only; the settings page was exercised in headless Chromium against mocks.",
+    "ESP32 IR firmware (firmware/esp32-ir/) has not been compiled or run on hardware.",
+    "Spotify playback control requires a Premium account and a developer-dashboard app.",
     "Jellyfin queueing uses the remote-control PlayNext/PlayLast commands; how an idle or unusual client handles them varies by client app."
   ],
   "roadmap": [

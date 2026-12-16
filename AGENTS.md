@@ -14,8 +14,9 @@ A local voice assistant: wake word → faster-whisper STT → Ollama LLM → Pip
 | `install.sh` | Ubuntu installer: apt packages, Ollama, venv, models, Piper voice, `run.sh`, optional systemd user service. |
 | `requirements.txt` | Python dependencies (mirrors what `install.sh` pip-installs). |
 | `ai-manifest.json` | Structured build/run metadata for tools and agents. |
-| `skippy_integrations/` | Integration framework: `store.py` (private config, secret masking, validation), `base.py` (Tool, stdlib HTTP, no redirects), `jellyfin.py`, `rest.py` (generic REST connector, used for NetHub), `registry.py` (config to LLM tools), `webui.py` + `webui.html` (settings page). |
-| `tests/` | `python -m unittest discover -s tests -v`; mock Jellyfin/REST servers, no real services needed. |
+| `skippy_integrations/` | Integration framework: `store.py` (private config, secret masking, validation), `base.py` (Tool, stdlib HTTP, no redirects), `jellyfin.py`, `spotify.py` (PKCE login, playback), `ir.py` (ESP32 IR blasters), `rest.py` (generic REST connector, used for NetHub), `registry.py` (config to LLM tools), `webui.py` + `webui.html` (settings page). |
+| `firmware/esp32-ir/` | PlatformIO ESP32 firmware exposing `/info`, `/send`, `/learn` (Bearer token). Not yet compiled. |
+| `tests/` | `python -m unittest discover -s tests -v`; mock Jellyfin/Spotify/ESP32/REST servers, no real services needed. |
 | `training/` | `record_samples.py` (record your own voice for wake word training/testing) and `README.md` (training guide). |
 | `wakewords/` | Created by the installer; trained openWakeWord `.onnx` models go here (git-ignored). |
 

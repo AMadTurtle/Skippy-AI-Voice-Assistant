@@ -19,6 +19,7 @@
   .card { background:var(--card); border:1px solid var(--line); border-radius:10px;
           padding:16px; margin-bottom:16px; }
   .card h2 { margin:0 0 2px; font-size:18px; }
+  .card h3 { margin:18px 0 4px; font-size:15px; }
   .sub { color:var(--muted); font-size:13px; margin-bottom:12px; }
   label { display:block; margin:10px 0 3px; font-size:13px; color:var(--muted); }
   input[type=text], input[type=password], input[type=number], select, textarea {
@@ -26,7 +27,7 @@
     background:var(--bg); color:var(--text); font:inherit; }
   textarea { font-family: ui-monospace, monospace; font-size:13px; min-height:60px; }
   .row { display:flex; gap:12px; flex-wrap:wrap; }
-  .row > * { flex:1 1 200px; }
+  .row > * { flex:1 1 180px; }
   .toggles { display:flex; gap:20px; flex-wrap:wrap; margin:6px 0; }
   .toggles label { display:flex; align-items:center; gap:8px; margin:0; color:var(--text); font-size:15px; }
   .warn { color:var(--danger); font-size:13px; margin:2px 0 8px; }
@@ -40,7 +41,10 @@
   .tools code { background:var(--bg); padding:1px 5px; border-radius:4px; }
   .tools .off { opacity:.5; }
   .action { border:1px solid var(--line); border-radius:8px; padding:10px; margin:10px 0; }
+  .cmd { border-top:1px dashed var(--line); margin-top:10px; padding-top:4px; }
   .hint { font-size:12px; color:var(--muted); margin-top:3px; }
+  code.uri { user-select:all; background:var(--bg); padding:2px 6px; border-radius:4px; }
+  summary { cursor:pointer; color:var(--muted); font-size:13px; margin-top:8px; }
 </style>
 </head>
 <body>
@@ -54,6 +58,12 @@
 let cfg = null;
 const state = {};            // working copy of each integration being edited
 const note = {};             // last status message per integration
+const SUBTITLES = {
+  jellyfin: 'Jellyfin media server',
+  rest: 'Custom REST app (anything with an HTTP API)',
+  spotify: 'Spotify (music and podcasts on your Spotify Connect devices)',
+  ir: 'IR transmitters (ESP32) for TVs and other remote-controlled gear',
+};
 
 function el(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -83,11 +93,11 @@ async function api(path, opts = {}) {
   return j;
 }
 
-// A text/number/select input bound to obj[key] (or obj[group][key]).
-function field(label, obj, key, { type = 'text', hint, options, placeholder, rows } = {}) {
+// A text/number/select/textarea input bound to obj[key].
+function field(label, obj, key, { type = 'text', hint, options, placeholder, rows, rerender } = {}) {
   let input;
   if (options) {
-    input = el('select', {}, options.map(o => el('option', { value: o }, o)));
+    input = el('select', {}, options.map(o => el('option', { value: o }, o === '' ? '(none)' : o)));
     input.value = obj[key] ?? options[0];
   } else if (rows) {
     input = el('textarea', { rows, placeholder });
@@ -97,6 +107,7 @@ function field(label, obj, key, { type = 'text', hint, options, placeholder, row
     input.value = obj[key] ?? '';
   }
   input.addEventListener('input', () => { obj[key] = type === 'number' ? Number(input.value) : input.value; });
+  if (rerender) input.addEventListener('change', () => render());
   return el('div', {}, el('label', {}, label), input, hint ? el('div', { class: 'hint' }, hint) : '');
 }
 
@@ -107,10 +118,51 @@ function toggle(label, obj, key) {
   return el('label', {}, cb, label);
 }
 
+// ---------- saving, testing, notes ----------
+function say(iid, ok, text) { note[iid] = { ok, text }; render(); }
+
+async function save(iid) {
+  try {
+    const r = await api('/api/integrations/' + iid, { method: 'PUT', body: JSON.stringify(state[iid]) });
+    cfg.integrations[iid] = r.integration; state[iid] = structuredClone(r.integration);
+    note[iid] = { ok: true, text: 'Saved.' };
+    return true;
+  } catch (e) { note[iid] = { ok: false, text: e.message }; return false; }
+}
+
+// Save without the half-filled rows (a blank command or device you just added), and without
+// replacing what's on screen. Used by Learn and Send now, which must work mid-edit.
+async function savePruned(iid) {
+  const copy = structuredClone(state[iid]);
+  for (const d of copy.devices || []) d.commands = d.commands.filter(x => x.name || x.code);
+  if (copy.devices) copy.devices = copy.devices.filter(d => d.name || d.commands.length);
+  try {
+    const r = await api('/api/integrations/' + iid, { method: 'PUT', body: JSON.stringify(copy) });
+    cfg.integrations[iid] = r.integration;
+    return true;
+  } catch (e) { note[iid] = { ok: false, text: e.message }; return false; }
+}
+
+async function saveAndTest(iid) {
+  note[iid] = { ok: true, text: 'Saving and testing…' }; render();
+  if (!(await save(iid))) return render();
+  try {
+    const r = await api('/api/integrations/' + iid + '/test', { method: 'POST', body: '{}' });
+    note[iid] = { ok: r.ok, text: r.message };
+  } catch (e) { note[iid] = { ok: false, text: e.message }; }
+  render();
+}
+
+async function remove(iid) {
+  if (!confirm('Delete ' + state[iid].name + '?')) return;
+  try { await api('/api/integrations/' + iid, { method: 'DELETE' }); delete note[iid]; await load(); }
+  catch (e) { say(iid, false, e.message); }
+}
+
+// ---------- REST actions ----------
 function actionEditor(c) {
-  const wrap = el('div', {});
-  const redraw = () => {
-    wrap.replaceChildren(...c.actions.map((a, i) => el('div', { class: 'action' },
+  return el('div', {},
+    ...c.actions.map((a, i) => el('div', { class: 'action' },
       el('div', { class: 'row' },
         field('Action name', a, 'name', { placeholder: 'lookup_device' }),
         field('Method', a, 'method', { options: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] })),
@@ -119,16 +171,108 @@ function actionEditor(c) {
       field('Query string (optional)', a, 'query', { placeholder: 'verbose={verbose}' }),
       field('JSON body (optional)', a, 'body', { rows: 3, placeholder: '{"room": "{room}"}' }),
       el('div', { class: 'toggles' }, toggle('Ask me to say "yes" out loud first', a, 'confirm')),
-      el('button', { class: 'danger', onclick: () => { c.actions.splice(i, 1); redraw(); } }, 'Remove action'))));
-    wrap.append(el('button', { onclick: () => {
+      el('button', { class: 'danger', onclick: () => { c.actions.splice(i, 1); render(); } }, 'Remove action'))),
+    el('button', { onclick: () => {
       c.actions.push({ name: '', description: '', method: 'GET', path: '/', query: '', body: '', confirm: false });
-      redraw();
+      render();
     } }, '+ Add action'));
-  };
-  redraw();
-  return wrap;
 }
 
+// ---------- Spotify ----------
+async function connectSpotify(iid) {
+  note[iid] = { ok: true, text: 'Saving, then opening Spotify…' }; render();
+  if (!(await save(iid))) return render();
+  try {
+    const r = await api('/api/spotify/login?id=' + encodeURIComponent(iid));
+    location.assign(r.url);
+  } catch (e) { say(iid, false, e.message); }
+}
+
+function spotifyFields(iid, c) {
+  const connected = !!c.refresh_token;
+  return el('div', {},
+    el('div', { class: 'hint' },
+      'One-time setup: create an app in the ',
+      el('a', { href: 'https://developer.spotify.com/dashboard', target: '_blank', rel: 'noopener' }, 'Spotify developer dashboard'),
+      ', add this Redirect URI to it, then paste its Client ID below. Controlling playback needs Spotify Premium.'),
+    el('div', {}, el('label', {}, 'Redirect URI to register'), el('code', { class: 'uri' }, cfg.web.redirect_uri)),
+    el('div', { class: 'row' },
+      field('Client ID', c, 'client_id', { hint: 'No client secret needed.' }),
+      field('Default device (optional)', c, 'default_device', { placeholder: 'Kitchen speaker', hint: 'Used when you don’t name one.' })),
+    el('div', { class: 'actions' },
+      el('button', { class: 'primary', onclick: () => connectSpotify(iid) }, connected ? 'Reconnect Spotify' : 'Connect Spotify'),
+      el('span', { class: 'msg ' + (connected ? 'ok' : 'bad') }, connected ? 'Connected.' : 'Not connected yet.')));
+}
+
+// ---------- IR ----------
+async function irLearn(iid, c, d, cmd) {
+  if (!d.transmitter && c.transmitters.length !== 1) return say(iid, false, 'Pick a transmitter for this device first.');
+  const tx = d.transmitter || c.transmitters[0].name;
+  note[iid] = { ok: true, text: 'Saving…' }; render();
+  if (!(await savePruned(iid))) return render();
+  say(iid, true, 'Point the remote at the receiver on "' + tx + '" and press one button now (8 seconds)…');
+  try {
+    const r = await api('/api/ir/learn', { method: 'POST', body: JSON.stringify({ integration: iid, transmitter: tx }) });
+    if (!r.ok) return say(iid, false, r.message);
+    Object.assign(cmd, r.result);
+    say(iid, true, 'Learned ' + r.result.protocol + ' ' + r.result.code.slice(0, 40) + '. Give it a name, then Save.');
+  } catch (e) { say(iid, false, e.message); }
+}
+
+async function irSend(iid, d, cmd) {
+  note[iid] = { ok: true, text: 'Saving, then sending…' }; render();
+  if (!(await savePruned(iid))) return render();
+  try {
+    const r = await api('/api/tools/call', { method: 'POST',
+      body: JSON.stringify({ name: iid + '_send', args: { device: d.name, command: cmd.name } }) });
+    say(iid, !r.result.startsWith('Error'), r.result);
+  } catch (e) { say(iid, false, e.message); }
+}
+
+function irCommand(iid, c, d, cmd, ci) {
+  return el('div', { class: 'cmd' },
+    el('div', { class: 'row' },
+      field('Command', cmd, 'name', { placeholder: 'power' }),
+      field('Protocol', cmd, 'protocol', { placeholder: 'NEC' }),
+      field('Code', cmd, 'code', { placeholder: '0x20DF10EF' })),
+    el('details', {}, el('summary', {}, 'Advanced'),
+      el('div', { class: 'row' },
+        field('Bits (0 = default)', cmd, 'bits', { type: 'number' }),
+        field('Repeat frames', cmd, 'repeat', { type: 'number' }),
+        field('Carrier kHz (RAW only)', cmd, 'khz', { type: 'number' }))),
+    el('div', { class: 'actions' },
+      el('button', { onclick: () => irLearn(iid, c, d, cmd) }, 'Learn from remote'),
+      el('button', { onclick: () => irSend(iid, d, cmd) }, 'Send now'),
+      el('button', { class: 'danger', onclick: () => { d.commands.splice(ci, 1); render(); } }, 'Remove')));
+}
+
+function irEditor(iid, c) {
+  c.transmitters ??= []; c.devices ??= [];
+  const txNames = c.transmitters.map(t => t.name).filter(Boolean);
+  return el('div', {},
+    el('h3', {}, 'Transmitters'),
+    el('div', { class: 'hint' }, 'One per ESP32 blaster (see firmware/esp32-ir). Use its IP address and the API token from its config.h.'),
+    ...c.transmitters.map((t, i) => el('div', { class: 'action' },
+      el('div', { class: 'row' },
+        field('Name', t, 'name', { placeholder: 'living_room', rerender: true }),
+        field('URL', t, 'url', { placeholder: 'http://192.168.1.60' }),
+        field('API token', t, 'token', { type: 'password' })),
+      el('button', { class: 'danger', onclick: () => { c.transmitters.splice(i, 1); render(); } }, 'Remove transmitter'))),
+    el('button', { onclick: () => { c.transmitters.push({ name: '', url: '', token: '' }); render(); } }, '+ Add transmitter'),
+    el('h3', {}, 'Devices and commands'),
+    el('div', { class: 'hint' }, 'Name devices the way you would say them: "living room tv". Commands: power, volume_up, hdmi_2 …'),
+    ...c.devices.map((d, di) => el('div', { class: 'action' },
+      el('div', { class: 'row' },
+        field('Device name', d, 'name', { placeholder: 'living room tv' }),
+        field('Transmitter', d, 'transmitter', { options: ['', ...txNames] })),
+      ...d.commands.map((cmd, ci) => irCommand(iid, c, d, cmd, ci)),
+      el('div', { class: 'actions' },
+        el('button', { onclick: () => { d.commands.push({ name: '', protocol: 'NEC', code: '', bits: 0, repeat: 0, khz: 38 }); render(); } }, '+ Add command'),
+        el('button', { class: 'danger', onclick: () => { c.devices.splice(di, 1); render(); } }, 'Remove device')))),
+    el('button', { onclick: () => { c.devices.push({ name: '', transmitter: txNames.length === 1 ? txNames[0] : '', commands: [] }); render(); } }, '+ Add device'));
+}
+
+// ---------- cards ----------
 function toolList(tools) {
   if (!tools || !tools.length) return el('div', { class: 'tools' }, 'No tools yet.');
   return el('div', { class: 'tools' }, 'Skippy can use: ',
@@ -138,42 +282,22 @@ function toolList(tools) {
 
 function card(iid) {
   const c = state[iid];
-  const isRest = c.type === 'rest';
-  const status = el('span', { class: 'msg' + (note[iid] ? (note[iid].ok ? ' ok' : ' bad') : '') }, note[iid]?.text || '');
-  const setNote = (ok, text) => { note[iid] = { ok, text }; status.className = 'msg ' + (ok ? 'ok' : 'bad'); status.textContent = text; };
-
-  const save = async () => {
-    try {
-      const r = await api('/api/integrations/' + iid, { method: 'PUT', body: JSON.stringify(c) });
-      cfg.integrations[iid] = r.integration; state[iid] = structuredClone(r.integration);
-      render(); note[iid] = { ok: true, text: 'Saved.' }; render();
-    } catch (e) { setNote(false, e.message); }
-  };
-  const test = async () => {
-    setNote(true, 'Saving and testing…');
-    try {
-      await api('/api/integrations/' + iid, { method: 'PUT', body: JSON.stringify(c) });
-      const r = await api('/api/integrations/' + iid + '/test', { method: 'POST', body: '{}' });
-      setNote(r.ok, r.message);
-    } catch (e) { setNote(false, e.message); }
-  };
-  const del = async () => {
-    if (!confirm('Delete ' + c.name + '?')) return;
-    try { await api('/api/integrations/' + iid, { method: 'DELETE' }); await load(); } catch (e) { setNote(false, e.message); }
-  };
-
+  const kind = c.type;
+  const n = note[iid];
   return el('section', { class: 'card' },
     el('h2', {}, c.name || iid),
-    el('div', { class: 'sub' }, isRest ? 'Custom REST app (anything with an HTTP API)' : 'Jellyfin media server'),
+    el('div', { class: 'sub' }, SUBTITLES[kind] || kind),
     el('div', { class: 'toggles' },
       toggle('Enabled', c, 'enabled'),
       toggle('Allow control (play, change, send commands)', c, 'allow_control')),
     el('div', { class: 'warn' }, c.allow_control ? 'Control is on: Skippy can change things in this app when you ask.' : ''),
-    el('div', { class: 'row' }, field('Display name', c, 'name'), field('Base URL', c, 'base_url', { placeholder: 'http://192.168.1.50:8096' })),
-    isRest ? '' : el('div', { class: 'row' },
+    el('div', { class: 'row' },
+      field('Display name', c, 'name'),
+      (kind === 'jellyfin' || kind === 'rest') ? field('Base URL', c, 'base_url', { placeholder: 'http://192.168.1.50:8096' }) : ''),
+    kind === 'jellyfin' ? el('div', { class: 'row' },
       field('API key', c, 'api_key', { type: 'password', hint: 'Jellyfin: Dashboard > API Keys. Stored only on this machine.' }),
-      field('Jellyfin user (optional)', c, 'user', { hint: 'Whose library and watch history to use. Defaults to an admin.' })),
-    isRest ? el('div', {},
+      field('Jellyfin user (optional)', c, 'user', { hint: 'Whose library and watch history to use. Defaults to an admin.' })) : '',
+    kind === 'rest' ? el('div', {},
       el('div', { class: 'row' },
         field('Authentication', c.auth, 'type', { options: ['none', 'bearer', 'header', 'basic'] }),
         field('Test path', c, 'test_path', { hint: 'Fetched (GET) by the Test button.' })),
@@ -187,12 +311,16 @@ function card(iid) {
       el('h3', {}, 'Actions'),
       el('div', { class: 'hint' }, 'Each action is one thing Skippy may do. Use {name} placeholders in the path, query or body for values he should fill in. Non-GET actions need "Allow control".'),
       actionEditor(c)) : '',
-    el('div', { class: 'row' }, field('Timeout (seconds)', c, 'timeout', { type: 'number' }),
-      el('div', {}, el('label', {}, 'Certificate'), toggle('Verify HTTPS certificate (turn off for self-signed)', c, 'verify_tls'))),
+    kind === 'spotify' ? spotifyFields(iid, c) : '',
+    kind === 'ir' ? irEditor(iid, c) : '',
+    el('div', { class: 'row' },
+      field('Timeout (seconds)', c, 'timeout', { type: 'number' }),
+      kind === 'spotify' ? '' : el('div', {}, el('label', {}, 'Certificate'), toggle('Verify HTTPS certificate (turn off for self-signed)', c, 'verify_tls'))),
     el('div', { class: 'actions' },
-      el('button', { class: 'primary', onclick: save }, 'Save'),
-      el('button', { onclick: test }, 'Save & test connection'),
-      isRest ? el('button', { class: 'danger', onclick: del }, 'Delete') : '', status),
+      el('button', { class: 'primary', onclick: async () => { const ok = await save(iid); say(iid, ok, note[iid].text); } }, 'Save'),
+      el('button', { onclick: () => saveAndTest(iid) }, 'Save & test connection'),
+      kind === 'rest' ? el('button', { class: 'danger', onclick: () => remove(iid) }, 'Delete') : '',
+      el('span', { class: 'msg ' + (n ? (n.ok ? 'ok' : 'bad') : '') }, n?.text || '')),
     toolList(cfg.integrations[iid].tools));
 }
 
@@ -219,8 +347,8 @@ async function addRest() {
 
 async function load() {
   cfg = await api('/api/config');
-  for (const [iid, c] of Object.entries(cfg.integrations)) state[iid] = structuredClone(c);
   for (const iid of Object.keys(state)) if (!cfg.integrations[iid]) delete state[iid];
+  for (const [iid, c] of Object.entries(cfg.integrations)) state[iid] = structuredClone(c);
   render();
 }
 

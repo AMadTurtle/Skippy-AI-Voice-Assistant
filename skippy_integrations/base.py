@@ -41,8 +41,13 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def http_request(method, url, *, headers=None, body=None, timeout=8, verify=True):
-    """Return (status, text). Raises IntegrationError with a readable message."""
+def http_request(method, url, *, headers=None, body=None, timeout=8, verify=True, raw_errors=False):
+    """Return (status, text). Raises IntegrationError with a readable message.
+
+    With raw_errors=True, HTTP error statuses (4xx/5xx, and unfollowed redirects) are
+    returned as (status, text) so the caller can read the server's own error details.
+    Network failures still raise.
+    """
     handlers = [_NoRedirect()]
     if url.lower().startswith("https://") and not verify:
         ctx = ssl.create_default_context()
@@ -58,7 +63,10 @@ def http_request(method, url, *, headers=None, body=None, timeout=8, verify=True
         with opener.open(req, timeout=timeout) as resp:
             return resp.status, resp.read(1_000_000).decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
-        snippet = e.read(300).decode("utf-8", "replace").strip()
+        error_text = e.read(4000).decode("utf-8", "replace")
+        if raw_errors:
+            return e.code, error_text
+        snippet = error_text[:300].strip()
         if 300 <= e.code < 400:
             raise IntegrationError(f"server redirected ({e.code}); check the base URL and http/https")
         if e.code in (401, 403):
@@ -80,7 +88,9 @@ def parse_json(text):
 
 
 def shorten(text, limit=MAX_RESULT_CHARS):
-    text = re.sub(r"\s+", " ", text).strip()
+    # Tidy spacing but keep one item per line, so lists of results stay readable.
+    lines = (re.sub(r"\s+", " ", line).strip() for line in text.splitlines())
+    text = "\n".join(line for line in lines if line)
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
@@ -89,6 +99,8 @@ def basic_auth(user, password):
 
 
 class Integration:
+    store = None      # set by the registry; lets an integration save things it obtains itself
+
     def __init__(self, iid, cfg):
         self.id = iid
         self.cfg = cfg
